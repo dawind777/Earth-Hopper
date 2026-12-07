@@ -68,7 +68,8 @@ struct LocationView: View {
                     Picker("连接设备", selection: $deviceID) {
                         if deviceID == nil { Text("请选择设备").tag(String?.none) }
                         ForEach(devices) { device in
-                            Text(device.name == device.kind ? "\(device.kind) · \(device.id.suffix(4))" : "\(device.kind) · \(device.name)").tag(Optional(device.id))
+                        Text("\(device.kind) · \(device.linkType) · \(device.displayName)")
+                            .tag(Optional(device.id))
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -146,7 +147,9 @@ struct LocationView: View {
         } else if !devices.contains(where: { $0.id == deviceID }) {
             deviceID = nil
         }
-        deviceStatus = discovered == nil ? "Xcode 设备检测失败，正在重试…" : "未发现 iPhone 或 iPad"
+        deviceStatus = discovered == nil
+            ? "Xcode 设备检测失败，正在重试…"
+            : "未发现可用设备。请先通过 USB 配对，再连接同一 Wi-Fi 网络。"
     }
 
     private func prepareInBackground(_ target: String?) {
@@ -256,6 +259,7 @@ private struct ConnectedDevice: Decodable, Identifiable {
     struct Connection: Decodable {
         let pairingState: String?
         let tunnelState: String?
+        let transportType: String?
     }
 
     struct Response: Decodable {
@@ -301,10 +305,22 @@ private struct ConnectedDevice: Decodable, Identifiable {
     }
 
     var id: String { identifier }
+    var displayName: String { deviceProperties?.name ?? String(id.suffix(4)) }
     var kind: String {
         hardwareProperties?.productType?.hasPrefix("iPhone") == true ? "iPhone" : "iPad"
     }
-    var name: String { deviceProperties?.name ?? kind }
+    var linkType: String {
+        guard let transport = connectionProperties?.transportType?.lowercased() else {
+            return connectionProperties == nil ? "USB" : "已连接"
+        }
+        if transport.contains("wireless") || transport.contains("wifi") || transport.contains("network") {
+            return "Wi-Fi"
+        }
+        if transport.contains("wired") || transport.contains("usb") {
+            return "USB"
+        }
+        return "已连接"
+    }
 
     static func available(from data: Data) throws -> [ConnectedDevice] {
         try JSONDecoder().decode(Response.self, from: data).result.devices.filter { device in
