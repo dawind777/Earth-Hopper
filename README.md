@@ -4,13 +4,13 @@ Earth Hopper 是一款 macOS 定位测试工具，可在地图上选点，并通
 
 ## 功能
 
-- 在 Apple 地图上点击选点，或输入经纬度
-- 自动检测通过 USB 连接且已配对的 iPhone 和 iPad
+- 采用 Liquid Glass 悬浮玻璃界面设计（macOS 26+ 使用原生 `.glassEffect` / `GlassEffectContainer`，macOS 14+ 自动兼容回退）
+- 在 Apple 地图上点击选点，或在底部悬浮玻璃控制栏输入经纬度并一键定位视野
+- 自动检测通过 USB 连接且已配对的 iPhone 和 iPad，顶部 HUD 实时显示设备连接状态
 - 支持 Xcode 已配对设备通过 Wi-Fi 连接
 - 连接设备时自动准备 Xcode 开发者服务
 - 支持将中国大陆地图常用的 GCJ-02 坐标转换为 WGS-84
-- 一键应用模拟位置或恢复真实定位
-- 显示发送的坐标和 Xcode 命令结果
+- 一键应用模拟位置或恢复定位，操作进度直接融合在主按钮中，命令结果以可展开的悬浮提示条展示
 
 ## 系统要求
 

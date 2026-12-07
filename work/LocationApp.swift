@@ -7,7 +7,7 @@ struct LocationApp: App {
     var body: some Scene {
         WindowGroup("Earth Hopper") {
             LocationView()
-                .frame(minWidth: 720, minHeight: 540)
+                .frame(minWidth: 820, minHeight: 580)
         }
     }
 }
@@ -28,6 +28,7 @@ struct LocationView: View {
     @State() private var convertGCJ = true
     @State() private var preparation: Preparation?
     @State() private var progress = ""
+    @State() private var showLogDetails = false
 
     private struct Preparation {
         let id = UUID()
@@ -42,86 +43,50 @@ struct LocationView: View {
         return CLLocationCoordinate2DIsValid(point) ? point : nil
     }
 
+    private var selectedDevice: ConnectedDevice? {
+        devices.first(where: { $0.id == deviceID })
+    }
+
+    private var statusHeadline: String {
+        status.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ZStack {
+            // Content Layer: Full-bleed interactive Apple Map
             MapReader { proxy in
                 Map(position: $position) {
                     if let coordinate {
                         Marker("选定位置", coordinate: coordinate)
+                            .tint(.blue)
                     }
                 }
-                .mapControls { MapCompass(); MapScaleView() }
+                .mapControls {
+                    MapCompass()
+                    MapScaleView()
+                }
                 .gesture(SpatialTapGesture().onEnded { tap in
                     guard let point = proxy.convert(tap.location, from: .local) else { return }
-                    latitude = String(format: "%.8f", point.latitude)
-                    longitude = String(format: "%.8f", point.longitude)
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        latitude = String(format: "%.8f", point.latitude)
+                        longitude = String(format: "%.8f", point.longitude)
+                    }
                 })
-                .clipShape(.rect(cornerRadius: 10))
             }
 
-            HStack {
-                if devices.isEmpty {
-                    Text(deviceStatus)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Picker("连接设备", selection: $deviceID) {
-                        if deviceID == nil { Text("请选择设备").tag(String?.none) }
-                        ForEach(devices) { device in
-                        Text("\(device.kind) · \(device.linkType) · \(device.displayName)")
-                            .tag(Optional(device.id))
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .disabled(running)
-                }
-                TextField("纬度", text: $latitude)
-                    .accessibilityLabel("纬度")
-                    .frame(width: 125)
-                TextField("经度", text: $longitude)
-                    .accessibilityLabel("经度")
-                    .frame(width: 125)
-                Button("查看选点") {
-                    guard let coordinate else { return }
-                    withAnimation {
-                        position = .region(MKCoordinateRegion(
-                            center: coordinate, latitudinalMeters: 1400, longitudinalMeters: 1400
-                        ))
-                    }
-                }
-                .disabled(coordinate == nil)
-            }
+            // Functional Layer: Floating Liquid Glass HUD & Control Dock
+            VStack(spacing: 0) {
+                topHUD
+                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
 
-            HStack {
-                Toggle("发送时将 GCJ‑02 转为 WGS‑84", isOn: $convertGCJ)
                 Spacer()
-                Button("恢复真实定位") { send(["clear"], success: "Xcode 已清除模拟定位。") }
-                    .disabled(running || deviceID == nil)
-                Button("应用模拟位置") {
-                    guard let coordinate else { return }
-                    let target = convertGCJ ? wgs84(from: coordinate) : coordinate
-                    send(["coordinate", "--latitude=\(target.latitude)", "--longitude=\(target.longitude)"],
-                         success: "Xcode 命令执行成功。请在设备上核对当前位置。",
-                         request: String(format: "发送给 Xcode 的坐标（纬度，经度）：%.8f, %.8f",
-                                         target.latitude, target.longitude))
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(running || coordinate == nil || deviceID == nil)
-            }
 
-            if !progress.isEmpty {
-                ProgressView(progress)
-                    .controlSize(.small)
-            }
-            if !status.isEmpty {
-                ScrollView {
-                    Text(status).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 80)
+                bottomDock
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
             }
         }
-        .padding(16)
         .onChange(of: deviceID) { _, target in
             preparation = nil
             if !running { prepareInBackground(target) }
@@ -135,6 +100,258 @@ struct LocationView: View {
                     break
                 }
             }
+        }
+    }
+
+    // MARK: - Top Floating Glass HUD (40pt uniform row height)
+
+    private var topHUD: some View {
+        LiquidGlassGroup(spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                // Device Selector / Status Pill (40pt height)
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(deviceIndicatorColor)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: deviceIndicatorColor.opacity(0.6), radius: 4)
+
+                    if devices.isEmpty {
+                        Text(deviceStatus)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Menu {
+                            ForEach(devices) { device in
+                                Button {
+                                    deviceID = device.id
+                                } label: {
+                                    Label(
+                                        "\(device.kind) · \(device.linkType) · \(device.displayName)",
+                                        systemImage: device.linkType == "Wi-Fi" ? "wifi" : "cable.connector"
+                                    )
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: selectedDevice?.linkType == "Wi-Fi" ? "wifi" : "iphone")
+                                    .font(.system(size: 13, weight: .semibold))
+                                if let device = selectedDevice {
+                                    Text(device.displayName)
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(device.linkType)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("请选择设备")
+                                        .font(.system(size: 13, weight: .medium))
+                                }
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .disabled(running)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 40)
+                .liquidGlassCapsule(interactive: true)
+
+                Spacer(minLength: 16)
+
+                // GCJ-02 Coordinate Conversion Pill (40pt height)
+                HStack(spacing: 8) {
+                    Text("GCJ‑02 → WGS‑84")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Toggle("", isOn: $convertGCJ)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .liquidGlassCapsule(interactive: true)
+                .help("发送时将中国大陆地图常用的 GCJ-02 坐标转换为 WGS-84")
+            }
+            .animation(.spring(response: 0.35, dampingFraction: 0.82), value: devices.count)
+        }
+    }
+
+    private var deviceIndicatorColor: Color {
+        if running || !progress.isEmpty { return .orange }
+        if selectedDevice != nil { return .green }
+        return .secondary
+    }
+
+    // MARK: - Bottom Floating Liquid Glass Dock (48pt uniform row height, no glass-on-glass)
+
+    private var bottomDock: some View {
+        VStack(alignment: .center, spacing: 12) {
+            // Arrive (Toast): Floating Status / Log Pill (12pt above main dock)
+            if !status.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: status.contains("失败") ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(status.contains("失败") ? .orange : .green)
+                            .font(.system(size: 13))
+                        Text(statusHeadline)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 8)
+                        Button {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                showLogDetails.toggle()
+                            }
+                        } label: {
+                            Image(systemName: showLogDetails ? "chevron.down" : "chevron.up")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(showLogDetails ? "收起详情" : "展开详情")
+
+                        Button {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                status = ""
+                                showLogDetails = false
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("关闭提示")
+                    }
+
+                    if showLogDetails {
+                        Divider().opacity(0.3)
+                        ScrollView {
+                            Text(status)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 110)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 680)
+                .liquidGlassSurface(cornerRadius: showLogDetails ? 18 : 20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // Main Control Row: 48pt uniform height, 16pt between groups, 8pt between glass buttons
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 16) {
+                    // Group 1: Coordinate Input Bar (one shared glass body, 48pt height)
+                    HStack(spacing: 8) {
+                        coordinateField(title: "纬度", text: $latitude)
+                        Divider()
+                            .frame(height: 18)
+                            .opacity(0.3)
+                        coordinateField(title: "经度", text: $longitude)
+                        Divider()
+                            .frame(height: 18)
+                            .opacity(0.3)
+                        Button {
+                            guard let coordinate else { return }
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                position = .region(MKCoordinateRegion(
+                                    center: coordinate, latitudinalMeters: 1400, longitudinalMeters: 1400
+                                ))
+                            }
+                        } label: {
+                            Image(systemName: "scope")
+                                .font(.system(size: 15, weight: .medium))
+                                .frame(width: 32, height: 32)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(coordinate == nil)
+                        .help("将地图视野移动到当前坐标")
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 8)
+                    .frame(height: 48)
+                    .liquidGlassCapsule(interactive: true)
+
+                    // Group 2: Actions (8pt gap between separate glass buttons, 48pt height)
+                    HStack(spacing: 8) {
+                        Button {
+                            send(["clear"], success: "Xcode 已清除模拟定位。")
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("恢复定位")
+                                    .font(.system(size: 13, weight: .medium))
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(height: 48)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .liquidGlassCapsule(interactive: true)
+                        .disabled(running || deviceID == nil)
+                        .opacity((running || deviceID == nil) ? 0.5 : 1)
+
+                        Button {
+                            guard let coordinate else { return }
+                            let target = convertGCJ ? wgs84(from: coordinate) : coordinate
+                            send(["coordinate", "--latitude=\(target.latitude)", "--longitude=\(target.longitude)"],
+                                 success: "Xcode 命令执行成功。请在设备上核对当前位置。",
+                                 request: String(format: "发送给 Xcode 的坐标（纬度，经度）：%.8f, %.8f",
+                                                 target.latitude, target.longitude))
+                        } label: {
+                            HStack(spacing: 8) {
+                                if running || !progress.isEmpty {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "location.fill")
+                                        .font(.system(size: 13, weight: .semibold))
+                                }
+                                Text(running ? "正在发送…" : (!progress.isEmpty ? "准备连接…" : "应用模拟位置"))
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 48)
+                            .background(Color.blue.opacity(0.85), in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .liquidGlassCapsule(interactive: true)
+                        .disabled(running || coordinate == nil || deviceID == nil)
+                        .opacity((running || coordinate == nil || deviceID == nil) ? 0.5 : 1)
+                    }
+                }
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showLogDetails)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: status)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: running)
+    }
+
+    private func coordinateField(title: String, text: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(title, text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                .frame(width: 106)
         }
     }
 
@@ -377,4 +594,88 @@ func wgs84(from point: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
         estimate.longitude = point.longitude - longitudeOffset * 180 / (longitudeScale * pi)
     }
     return estimate
+}
+
+// MARK: - Liquid Glass Helpers (macOS 26+ Native with macOS 14+ Fallback)
+
+private struct LiquidGlassGroup<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func liquidGlassSurface(cornerRadius: CGFloat) -> some View {
+        if #available(macOS 26, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.45), .white.opacity(0.12), .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                )
+                .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassCapsule(interactive: Bool) -> some View {
+        if #available(macOS 26, *) {
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: .capsule)
+            } else {
+                self.glassEffect(.regular, in: .capsule)
+            }
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(0.45), .white.opacity(0.12), .clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                )
+                .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassButton(prominent: Bool) -> some View {
+        if #available(macOS 26, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent)
+            } else {
+                self.buttonStyle(.glass)
+            }
+        } else {
+            if prominent {
+                self.buttonStyle(.borderedProminent)
+            } else {
+                self.buttonStyle(.bordered)
+            }
+        }
+    }
 }
