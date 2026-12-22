@@ -1158,34 +1158,34 @@ private struct AboutView: View {
 
     private func checkForUpdates() async {
         updateState = .checking
-        guard let url = URL(string: "https://api.github.com/repos/dawind777/Earth-Hopper/releases/latest") else {
+        guard let url = URL(string: "https://github.com/dawind777/Earth-Hopper/releases/latest") else {
             updateState = .failed(l10n.updateCheckFailed)
             return
         }
         var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.httpMethod = "HEAD"
         request.setValue("Earth-Hopper/\(shortVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 10
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode == 404 {
-                updateState = .upToDate(shortVersion)
-                return
-            }
+            let (_, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 updateState = .failed(l10n.updateCheckFailed)
                 return
             }
-            struct Release: Decodable {
-                let tag_name: String
-                let html_url: String
+            guard let finalURL = http.url else {
+                updateState = .upToDate(shortVersion)
+                return
             }
-            let release = try JSONDecoder().decode(Release.self, from: data)
-            let latest = release.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-            if latest.compare(shortVersion, options: .numeric) == .orderedDescending,
-               let releaseURL = URL(string: release.html_url) {
-                updateState = .available(version: release.tag_name, url: releaseURL)
+            let components = finalURL.pathComponents
+            if let tagIndex = components.firstIndex(of: "tag"), tagIndex + 1 < components.count {
+                let rawTag = components[tagIndex + 1]
+                let latest = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                if latest.compare(shortVersion, options: .numeric) == .orderedDescending {
+                    updateState = .available(version: rawTag, url: finalURL)
+                } else {
+                    updateState = .upToDate(shortVersion)
+                }
             } else {
                 updateState = .upToDate(shortVersion)
             }
